@@ -581,6 +581,7 @@ async function loadState(){
     }
     LOADING = false;
     LOAD_ERROR = false;
+    restoreSession();
     startRealtimeSync();
   }catch(e){
     // Erreur de lecture (réseau, connexion perdue, etc.) : on ne réinitialise JAMAIS les
@@ -593,6 +594,7 @@ async function loadState(){
         SYNCED_SNAPSHOT = cloneState(STATE);
         LOADING = false;
         LOAD_ERROR = false;
+        restoreSession();
         startRealtimeSync();
         return;
       }
@@ -635,6 +637,44 @@ function mergeMemberList(serverArr, baselineArr, currentArr){
 
 /* Recale CURRENT_STAFF / CURRENT_LAUNDRY sur la nouvelle référence STATE après un remplacement
    complet de l'objet STATE (fusion serveur, ou mise à jour temps réel reçue d'un autre appareil). */
+/* ---- Mémorisation de la session (sur cet appareil) ----
+   Permet de rester connecté à son espace (admin, réception, ménage, linge) après un rechargement
+   de la page ou la réouverture de l'application (téléphone éteint/rallumé...). Seuls le rôle et
+   l'identifiant du membre sont mémorisés (jamais le code). Le bouton de déconnexion de l'espace,
+   ou la déconnexion de l'établissement, efface cette mémoire. */
+const SESSION_KEY = 'menage-vep-session-v1';
+function saveSession(){
+  try{
+    if(VIEW==='admin' || VIEW==='reception'){
+      localStorage.setItem(SESSION_KEY, JSON.stringify({view:VIEW}));
+    } else if(VIEW==='staff' && CURRENT_STAFF){
+      localStorage.setItem(SESSION_KEY, JSON.stringify({view:'staff', id:CURRENT_STAFF.id}));
+    } else if(VIEW==='laundry' && CURRENT_LAUNDRY){
+      localStorage.setItem(SESSION_KEY, JSON.stringify({view:'laundry', id:CURRENT_LAUNDRY.id}));
+    } else if(VIEW==='start'){
+      localStorage.removeItem(SESSION_KEY);
+    }
+  }catch(e){ /* stockage indisponible (navigation privée...) : on ignore */ }
+}
+function clearSavedSession(){
+  try{ localStorage.removeItem(SESSION_KEY); }catch(e){}
+}
+/* À appeler une seule fois après le premier chargement des données : rouvre l'espace mémorisé. */
+function restoreSession(){
+  let saved = null;
+  try{ saved = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null'); }catch(e){ saved = null; }
+  if(!saved || !saved.view) return;
+  if(saved.view==='admin' || saved.view==='reception'){
+    VIEW = saved.view;
+  } else if(saved.view==='staff'){
+    const m = STATE.staff.find(x=>x.id===saved.id);
+    if(m){ CURRENT_STAFF = m; VIEW = 'staff'; } else clearSavedSession();
+  } else if(saved.view==='laundry'){
+    const m = STATE.laundryStaff.find(x=>x.id===saved.id);
+    if(m){ CURRENT_LAUNDRY = m; VIEW = 'laundry'; } else clearSavedSession();
+  }
+}
+
 function resyncCurrentProfiles(){
   if(CURRENT_STAFF){
     const fresh = STATE.staff.find(s=>s.id===CURRENT_STAFF.id);
@@ -884,6 +924,7 @@ function render(){
     document.getElementById('retry-load-btn').onclick = retryLoadState;
     return;
   }
+  saveSession();
   if(VIEW==='start') return renderStart(app);
   if(VIEW==='admin-pin') return renderAdminPin(app);
   if(VIEW==='reception-pin') return renderReceptionPin(app);
@@ -2982,6 +3023,8 @@ auth.onAuthStateChanged(async (user)=>{
   if(!user){
     // Session terminée (ou jamais commencée) : on repart d'un état propre pour le prochain login.
     STATE_LOADED_ONCE = false;
+    clearSavedSession();
+    VIEW = 'start'; CURRENT_STAFF = null; CURRENT_LAUNDRY = null;
     LOADING = true;
     REALTIME_STARTED = false;
   }

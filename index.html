@@ -311,6 +311,8 @@
   .modal.modal-wide{max-width:900px;padding:22px 24px 26px;}
   .modal.modal-wide #modal-panel-body{padding-top:2px;}
   .modal.modal-wide .section-title{padding-right:34px;}
+  .issue-num{font-family:var(--mono);font-weight:700;font-size:15px;background:var(--ink);color:#fff;border-radius:8px;padding:6px 10px;min-width:52px;text-align:center;}
+  .issue-row{align-items:center;}
   .modal h3{margin:0 0 4px;font-size:17px;}
   .modal .room-tag{font-family:var(--mono);color:var(--ink-soft);font-size:13px;margin-bottom:16px;}
   .modal .group-label{font-size:12px;font-weight:700;color:var(--ink-soft);margin:14px 0 8px;text-transform:uppercase;letter-spacing:.05em;}
@@ -1263,6 +1265,7 @@ function renderAdminDashboard(app, role){
         ${!isReception ? `<button class="btn secondary" id="manage-credentials-btn">Admin/Réception</button>` : ''}
         <button class="btn secondary" id="manage-laundry-btn">Collecte du linge (${STATE.laundryStaff.length})</button>
         <button class="btn secondary" id="history-btn">Historique</button>
+        <button class="btn secondary" id="issues-btn">Problèmes techniques${techIssueCount()?` (${techIssueCount()})`:''}</button>
         <button class="btn danger" id="reset-day-btn">Réinitialiser la journée</button>
         <button class="btn ghost icon-only" id="logout-btn" title="Se déconnecter" aria-label="Se déconnecter">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
@@ -1360,7 +1363,6 @@ function renderAdminDashboard(app, role){
         </div>
       </div>` : ''}
 
-      ${!isReception ? `<div class="card-panel" id="credentials-panel" style="display:none;"></div>` : ''}
 
       <div id="rooms-container"></div>
     </main>
@@ -1374,17 +1376,11 @@ function renderAdminDashboard(app, role){
   // Ménage, Collecte du linge et Historique s'ouvrent dans une fenêtre pop-up (pas besoin de remonter en haut de page).
   document.getElementById('manage-staff-btn').onclick = ()=>openPanelModal('staff', role);
   if(!isReception){
-    const credentialsPanel = document.getElementById('credentials-panel');
-    let credentialsPanelOpen = false;
-    document.getElementById('manage-credentials-btn').onclick = ()=>{
-      credentialsPanelOpen = !credentialsPanelOpen;
-      credentialsPanel.style.display = credentialsPanelOpen ? 'block':'none';
-      if(credentialsPanelOpen) renderCredentialsPanel(credentialsPanel);
-    };
+    document.getElementById('manage-credentials-btn').onclick = ()=>openPanelModal('credentials', role);
   }
-
   document.getElementById('manage-laundry-btn').onclick = ()=>openPanelModal('laundry', role);
   document.getElementById('history-btn').onclick = ()=>openPanelModal('history', role);
+  document.getElementById('issues-btn').onclick = ()=>openPanelModal('issues', role);
 
   if(SELECT_MODE){
     document.getElementById('bulk-yellow').onclick = ()=>bulkSetType('recouche');
@@ -1520,6 +1516,51 @@ function renderTeamPanel(panel, isReception, cfg){
     await saveAndRender();
     renderTeamPanel(panel, isReception, cfg);
   };
+}
+
+/* Nombre de chambres ayant un problème technique déclaré. */
+function techIssueCount(){
+  return Object.values(STATE.rooms).filter(r=>r.techIssue).length;
+}
+
+/* Liste complète des problèmes techniques déclarés (admin, réception, collecte du linge), avec
+   suppression de chaque problème après confirmation. */
+function renderIssuesPanel(panel){
+  const nums = Object.keys(STATE.rooms).filter(n=>STATE.rooms[n].techIssue).sort((a,b)=>Number(a)-Number(b));
+  panel.innerHTML = `
+    <div class="section-title">Problèmes techniques${nums.length?` (${nums.length})`:''}</div>
+    ${nums.length===0
+      ? `<div class="info-line">Aucun problème technique déclaré pour le moment.</div>`
+      : `<div id="issues-list">${nums.map(n=>{
+          const r = STATE.rooms[n];
+          const b = buildingByLetter(r.building);
+          return `
+          <div class="staff-row issue-row">
+            <div class="issue-num">${n}</div>
+            <div class="name" style="flex:1;min-width:0;">
+              <div style="white-space:normal;word-break:break-word;">${escapeHtml(r.techIssue)}</div>
+              <div style="font-size:12px;color:var(--ink-soft);font-weight:400;">${escapeHtml(b ? buildingLabel(b) : 'Bâtiment '+r.building)}</div>
+            </div>
+            <button class="btn ghost" data-issue-del="${n}">Supprimer</button>
+          </div>`;}).join('')}</div>`}
+  `;
+  panel.querySelectorAll('[data-issue-del]').forEach(btn=>{
+    btn.onclick = ()=>{
+      const num = btn.dataset.issueDel;
+      openConfirmModal({
+        title:`Supprimer le problème technique ?`,
+        message:`Chambre ${num} : « ${STATE.rooms[num].techIssue} »\n\nLe problème sera retiré de la chambre.`,
+        confirmLabel:'Supprimer',
+        cancelLabel:'Annuler',
+        danger:true,
+        onConfirm: async ()=>{
+          STATE.rooms[num].techIssue = null;
+          await saveAndRender();
+          showToast(`Problème technique retiré pour la chambre ${num}.`);
+        }
+      });
+    };
+  });
 }
 
 function renderStaffPanel(panel, isReception){ renderTeamPanel(panel, isReception, STAFF_TEAM_CFG); }
@@ -2151,6 +2192,8 @@ function renderModal(){
     if(MODAL.kind==='staff') renderStaffPanel(body, isReception);
     else if(MODAL.kind==='laundry') renderLaundryStaffPanel(body, isReception);
     else if(MODAL.kind==='history') renderHistoryPanel(body, MODAL.role);
+    else if(MODAL.kind==='credentials') renderCredentialsPanel(body);
+    else if(MODAL.kind==='issues') renderIssuesPanel(body);
   } else if(MODAL.type==='room'){
     const num = MODAL.num;
     const r = STATE.rooms[num];
@@ -2619,6 +2662,7 @@ function renderLaundryDashboard(app){
         <div class="meta"><b>${escapeHtml(CURRENT_LAUNDRY.name)}</b><br><span>${todayStr()}</span></div>
       </div>
       <div class="actions">
+        <button class="btn secondary" id="issues-btn">Problèmes techniques${techIssueCount()?` (${techIssueCount()})`:''}</button>
         <button class="btn ghost icon-only" id="change-pin-btn" title="Modifier mon code" aria-label="Modifier mon code">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L21 7l-3-3m-3.5 3.5L17 4"/></svg>
         </button>
@@ -2650,6 +2694,7 @@ function renderLaundryDashboard(app){
     </main>
   `;
   document.getElementById('change-pin-btn').onclick = onChangeOwnLaundryPin;
+  document.getElementById('issues-btn').onclick = ()=>openPanelModal('issues', 'laundry');
   document.getElementById('logout-btn').onclick = ()=>{ CURRENT_LAUNDRY=null; VIEW='start'; render(); };
 
   renderRoomGroups(document.getElementById('rooms-container'), groups, {isAdmin:false, mode:'linen'});
